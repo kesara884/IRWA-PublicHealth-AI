@@ -6,12 +6,12 @@ import { processQuery } from "../services/api.js";
 
 const PRESET_QUERIES = [
   {
-    label: "🦟 Dengue Symptoms",
+    label: "Dengue Symptoms",
     query: "What are the main symptoms of dengue fever?",
     desc: "Evidence-grounded retrieval + citations",
   },
   {
-    label: "🛡️ Dengue Prevention",
+    label: " Dengue Prevention",
     query: "What preventive measures can reduce dengue transmission?",
     desc: "Prevention intent classification",
   },
