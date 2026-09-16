@@ -1,100 +1,98 @@
 """
-PublicHealth-AI FastAPI application entrypoint.
+PublicHealth-AI FastAPI Application Entrypoint.
 
-Phases 1-10 complete: health check, CORS, auth, agents, retrieval,
-LLM response, and Responsible AI guardrails.
+Provides evidence-grounded public health information & multi-agent RAG workflow with RBAC.
 """
 
 import logging
-
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.agents import router as agents_router
-from app.api.auth import router as auth_router
-from app.api.query import router as query_router
-from app.api.retrieval import router as retrieval_router
-from app.config import get_settings
+from app.core.config import get_settings
+from app.db.mongodb import connect_to_mongo, close_mongo_connection
+from app.api.v1.router import api_v1_router
+from app.api.v1.endpoints import (
+    auth as auth_endpoint,
+    chat as chat_endpoint,
+    status as status_endpoint,
+    knowledge as knowledge_endpoint,
+    evidence as evidence_endpoint,
+)
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 logger = logging.getLogger("publichealth_ai")
-
 settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("Initializing %s services (env=%s)...", settings.app_name, settings.app_env)
+    await connect_to_mongo()
+    yield
+    logger.info("Closing database connections...")
+    await close_mongo_connection()
+
 
 app = FastAPI(
     title=settings.app_name,
     description=(
-        "Evidence-Grounded Public Health Information & Disease Advisory Assistant. "
-        "Provides general public-health information from verified sources — "
-        "not a diagnosis or prescription system."
+        "Evidence-Grounded Public Health Information & Multi-Agent RAG Assistant. "
+        "Provides verified public health guidance — not a diagnostic or prescription system."
     ),
-    version="0.1.0",
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
+# Configure CORS Middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origin_list,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ] + settings.cors_origin_list,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-app.include_router(retrieval_router)
-app.include_router(agents_router)
-app.include_router(query_router)
-app.include_router(auth_router)
+# Register API v1 Main Router
+app.include_router(api_v1_router)
 
-
-@app.on_event("startup")
-async def on_startup() -> None:
-    logger.info(
-        "Starting %s (env=%s, llm_provider=%s)",
-        settings.app_name,
-        settings.app_env,
-        settings.llm_provider,
-    )
+# Register Aliases for React Frontend direct path compatibility
+app.include_router(auth_endpoint.router, prefix="/api")
+app.include_router(chat_endpoint.router, prefix="/api")
+app.include_router(status_endpoint.router, prefix="/api")
+app.include_router(knowledge_endpoint.router, prefix="/api")
+app.include_router(evidence_endpoint.router, prefix="/api")
 
 
 @app.get("/health", tags=["system"])
-async def health_check():
-    """
-    Liveness/readiness probe for demos and deployment checks.
-    """
-    retrieval_ready = False
-    chunk_count = 0
-    try:
-        from app.retrieval.retriever import get_retriever
-
-        retriever = get_retriever()
-        retrieval_ready = retriever.is_ready
-        chunk_count = retriever.chunk_count
-    except Exception:
-        pass
-
+async def root_health():
+    """Simple readiness health check for monitoring and frontend probes."""
     return {
         "status": "ok",
         "service": settings.app_name,
-        "version": "0.1.0",
+        "version": "1.0.0",
         "environment": settings.app_env,
-        "retrieval": {
-            "ready": retrieval_ready,
-            "chunk_count": chunk_count,
-        },
-        "message": (
-            "Evidence-grounded public health assistant API is running. "
-            "This system does not diagnose or prescribe."
-        ),
+        "message": "Evidence-grounded public health assistant backend API is active."
     }
 
 
 @app.get("/", tags=["system"])
 async def root():
-    """Root redirect helper for browsers hitting the API base URL."""
+    """Root endpoint redirecting to interactive documentation."""
     return {
         "service": settings.app_name,
         "docs": "/docs",
         "health": "/health",
+        "api_v1": "/api/v1"
     }

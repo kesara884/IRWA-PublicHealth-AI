@@ -105,6 +105,7 @@ class NumpyVectorStore:
         query_embedding: np.ndarray,
         top_k: int = 5,
         disease_filter: Optional[str] = None,
+        min_score: float = 0.0,
     ) -> List[RetrievalResult]:
         if self.count == 0 or self._embeddings is None:
             logger.warning("Vector store is empty — run ingest_documents.py first")
@@ -123,7 +124,7 @@ class NumpyVectorStore:
                 continue
 
             score = round(float(scores[idx]), 4)
-            if score <= 0:
+            if score <= 0 or score < min_score:
                 continue
 
             results.append(

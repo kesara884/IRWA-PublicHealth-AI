@@ -131,3 +131,23 @@ async def get_optional_user(
         return await get_current_user(credentials)
     except Exception:
         return None
+
+
+async def require_user(current_user: UserResponse = Depends(get_current_user)) -> UserResponse:
+    """Dependency: Requires a logged in user with 'user' or 'admin' role."""
+    if current_user.role not in ["user", "admin"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Operation restricted to registered platform users",
+        )
+    return current_user
+
+
+async def require_admin(current_user: UserResponse = Depends(get_current_user)) -> UserResponse:
+    """Dependency: Requires a logged in user with 'admin' role."""
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Operation restricted strictly to System Administrators",
+        )
+    return current_user

@@ -14,6 +14,9 @@ from app.models.query import EntityResult
 
 logger = logging.getLogger(__name__)
 
+# Module-level cached spaCy/medSpaCy model (loaded lazily)
+_nlp = None
+_nlp_name = None
 # Curated lexicons for prototype — extend with spaCy/medspaCy in production
 DISEASES: Dict[str, str] = {
     "dengue": "dengue",
@@ -102,27 +105,58 @@ def _find_lexicon_matches(text: str, lexicon: Dict[str, str]) -> List[str]:
 
 def _try_spacy_entities(text: str) -> EntityResult:
     """Optional spaCy pass — returns empty result if spaCy is unavailable."""
+    global _nlp, _nlp_name
     try:
-        import spacy  # noqa: F401
-    except ImportError:
-        return EntityResult()
+        if _nlp is None:
+            try:
+                import medspacy  # type: ignore
+                try:
+                    _nlp = medspacy.load()  # medSpaCy convenience loader
+                    _nlp_name = "medspacy"
+                except Exception:
+                    _nlp = None
+            except Exception:
+                _nlp = None
 
-    try:
-        nlp = spacy.load("en_core_web_sm")
-        doc = nlp(text)
+            if _nlp is None:
+                try:
+                    import spacy  # type: ignore
+                    # Try scientific/clinical models first, then fall back to small web model
+                    for model in ("en_core_sci_sm", "en_core_sci_md", "en_core_web_sm"):
+                        try:
+                            _nlp = spacy.load(model)
+                            _nlp_name = model
+                            break
+                        except Exception:
+                            continue
+                except Exception:
+                    _nlp = None
+
+        if _nlp is None:
+            return EntityResult()
+
+        doc = _nlp(text)
         diseases: Set[str] = set()
         conditions: Set[str] = set()
-        for ent in doc.ents:
-            if ent.label_ in {"DISEASE", "CONDITION"}:
-                diseases.add(ent.text.lower())
-            elif ent.label_ in {"PRODUCT"}:
-                pass  # medications handled by lexicon
+        medications: Set[str] = set()
+        for ent in getattr(doc, "ents", []):
+            lab = getattr(ent, "label_", "").upper()
+            txt = ent.text.strip().lower()
+            if lab in {"DISEASE", "CONDITION", "SYMPTOM", "PROBLEM"} or "disease" in lab.lower():
+                diseases.add(txt)
+            elif lab in {"DRUG", "MEDICATION", "PRODUCT", "CHEMICAL", "MED"} or "drug" in lab.lower():
+                medications.add(txt)
+            elif lab in {"ORG", "GPE", "NORP"}:
+                # ignore organizational/location tags for disease extraction
+                continue
+
         return EntityResult(
             disease=sorted(diseases),
             medical_condition=sorted(conditions),
+            medication=sorted(medications),
         )
     except Exception as exc:
-        logger.debug("spaCy NER unavailable: %s", exc)
+        logger.debug("spaCy/medSpaCy NER unavailable or failed: %s", exc)
         return EntityResult()
 
 
